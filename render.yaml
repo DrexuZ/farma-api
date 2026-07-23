@@ -1,9 +1,7 @@
 services:
   - type: web
     name: farma-api
-    runtime: dotnet
-    buildCommand: "dotnet restore && dotnet publish -c Release -o ./output"
-    startCommand: "dotnet PharmCRM.API.dll --urls 0.0.0.0:$PORT"
+    runtime: docker
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
         value: Production
