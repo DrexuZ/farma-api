@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="PharmCRM.API/PharmCRM.API.csproj" />
+  <Project Path="PharmCRM.Core/PharmCRM.Core.csproj" />
+  <Project Path="PharmCRM.Infrastructure/PharmCRM.Infrastructure.csproj" />
+</Solution>
