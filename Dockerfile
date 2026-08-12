@@ -15,6 +15,7 @@ RUN dotnet publish PharmCRM.API/PharmCRM.API.csproj -c Release -o /app/publish
 # Runtime
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
+ENV DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false
 COPY --from=build /app/publish .
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "PharmCRM.API.dll"]
