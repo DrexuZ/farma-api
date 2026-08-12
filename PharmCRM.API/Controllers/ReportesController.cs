@@ -66,9 +66,35 @@ namespace PharmCRM.API.Controllers
                             : a.CreatedAt.ToUniversalTime().AddHours(-4).ToString("dd/MM HH:mm")
                     }).ToList();
 
+                // 🔴 Cálculo de Valorización de Inventario y Rentabilidad
+                var responseProductos = await _supabaseClient.From<Producto>().Get();
+                var productos = responseProductos.Models;
+
+                var responseLotes = await _supabaseClient.From<Lote>()
+                    .Filter("stock_actual", Postgrest.Constants.Operator.GreaterThan, 0)
+                    .Get();
+                var lotes = responseLotes.Models;
+
+                decimal costoTotalInventario = 0;
+                decimal valorVentaTotalInventario = 0;
+
+                foreach (var l in lotes)
+                {
+                    var prod = productos.FirstOrDefault(p => p.Id == l.ProductoId);
+                    if (prod != null)
+                    {
+                        costoTotalInventario += (l.StockActual * prod.PrecioCompra);
+                        valorVentaTotalInventario += (l.StockActual * prod.PrecioVenta);
+                    }
+                }
+
+                decimal utilidadPotencial = valorVentaTotalInventario - costoTotalInventario;
+                decimal margenPromedioInventario = valorVentaTotalInventario > 0 ? Math.Round((utilidadPotencial / valorVentaTotalInventario) * 100, 1) : 0;
+
                 return Ok(new
                 {
                     kpis = new { totalIngresos, totalTransacciones, ticketPromedio, totalMermas, totalDevoluciones },
+                    finanzasInventario = new { costoTotalInventario, valorVentaTotalInventario, utilidadPotencial, margenPromedioInventario },
                     metodosPago = ventasPorMetodo,
                     ventasRecientes,
                     ajustesRecientes

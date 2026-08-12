@@ -4,14 +4,26 @@ using Supabase;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// En desarrollo, permite cargar claves reales via "dotnet user-secrets" sin exponerlas en el repo.
+if (builder.Environment.IsDevelopment())
+    builder.Configuration.AddUserSecrets<Program>();
+
 // 1. Configurar los Controladores y Swagger (para probar la API visualmente)
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 // 2. Configurar el Cliente de Supabase
-var supabaseUrl = builder.Configuration["Supabase:Url"] ?? throw new ArgumentNullException("Falta URL de Supabase");
-var supabaseKey = builder.Configuration["Supabase:AnonKey"] ?? throw new ArgumentNullException("Falta Key de Supabase");
+// Las claves se leen de variables de entorno (Supabase__Url / Supabase__AnonKey),
+// user-secrets o appsettings.json. Nunca versionar claves reales en el repo.
+var supabaseUrl = builder.Configuration["Supabase:Url"];
+var supabaseKey = builder.Configuration["Supabase:AnonKey"];
+
+if (string.IsNullOrWhiteSpace(supabaseUrl) || string.IsNullOrWhiteSpace(supabaseKey))
+    throw new InvalidOperationException(
+        "Faltan las claves de Supabase. Defínelas con variables de entorno (Supabase__Url y Supabase__AnonKey) " +
+        "o ejecutando: dotnet user-secrets set \"Supabase:AnonKey\" \"<tu clave>\" desde la carpeta PharmCRM.API.");
+
 var supabaseOptions = new SupabaseOptions { AutoConnectRealtime = true };
 
 // Inyectamos Supabase como un Singleton (una sola instancia para toda la app)

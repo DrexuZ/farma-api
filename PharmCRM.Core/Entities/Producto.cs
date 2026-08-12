@@ -37,6 +37,33 @@ namespace PharmCRM.Core.Entities
         [Column("controlado")]
         public bool Controlado { get; set; }
 
+        [Column("foto_url")]
+        public string? FotoUrl { get; set; }
+
+        [Column("categoria_id")]
+        public string? CategoriaId { get; set; }
+
+        [Column("marca")]
+        public string? Marca { get; set; }
+
+        [Column("distribuidor")]
+        public string? Distribuidor { get; set; }
+
+        [Column("pais_origen")]
+        public string? PaisOrigen { get; set; }
+
+        [Column("registro_sanitario")]
+        public string? RegistroSanitario { get; set; }
+
+        [Column("composicion")]
+        public string? Composicion { get; set; }
+
+        [Column("precio_compra")]
+        public decimal PrecioCompra { get; set; }
+
+        [Column("fecha_actualizacion_precio")]
+        public DateTime? FechaActualizacionPrecio { get; set; }
+
         // 🔥 SOLUCIÓN: Ocultamos el JSONB a C# para evitar que el deserializador colapse
         // [Column("metadata_adicional")]
         // public string? MetadataAdicional { get; set; }

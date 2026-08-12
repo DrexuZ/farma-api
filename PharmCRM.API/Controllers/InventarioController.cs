@@ -80,18 +80,36 @@ namespace PharmCRM.API.Controllers
             try
             {
                 var response = await _supabaseClient.From<Producto>().Get();
-                var list = response.Models.Select(p => new
+                var responseCategorias = await _supabaseClient.From<Categoria>().Get();
+                var categorias = responseCategorias.Models;
+
+                var list = response.Models.Select(p =>
                 {
-                    Id = p.Id,
-                    Sku = p.Sku,
-                    CodigoBarras = p.CodigoBarras,
-                    NombreComercial = p.NombreComercial,
-                    NombreGenerico = p.NombreGenerico,
-                    Concentracion = p.Concentracion,
-                    Presentacion = p.Presentacion,
-                    PrecioVenta = p.PrecioVenta,
-                    StockMinimo = p.StockMinimo,
-                    Controlado = p.Controlado
+                    var categoria = p.CategoriaId != null ? categorias.FirstOrDefault(c => c.Id == p.CategoriaId) : null;
+                    return new
+                    {
+                        Id = p.Id,
+                        Sku = p.Sku,
+                        CodigoBarras = p.CodigoBarras,
+                        NombreComercial = p.NombreComercial,
+                        NombreGenerico = p.NombreGenerico,
+                        Concentracion = p.Concentracion,
+                        Presentacion = p.Presentacion,
+                        PrecioVenta = p.PrecioVenta,
+                        PrecioCompra = p.PrecioCompra,
+                        FechaActualizacionPrecio = p.FechaActualizacionPrecio,
+                        StockMinimo = p.StockMinimo,
+                        Controlado = p.Controlado,
+                        FotoUrl = p.FotoUrl,
+                        CategoriaId = p.CategoriaId,
+                        CategoriaNombre = categoria?.Nombre,
+                        CategoriaIcono = categoria?.Icono,
+                        Marca = p.Marca,
+                        Distribuidor = p.Distribuidor,
+                        PaisOrigen = p.PaisOrigen,
+                        RegistroSanitario = p.RegistroSanitario,
+                        Composicion = p.Composicion
+                    };
                 }).OrderBy(p => p.NombreComercial).ToList();
                 return Ok(list);
             }
@@ -119,6 +137,14 @@ namespace PharmCRM.API.Controllers
                 producto.PrecioVenta = request.PrecioVenta;
                 producto.StockMinimo = request.StockMinimo;
                 producto.Controlado = request.Controlado;
+                producto.CategoriaId = string.IsNullOrWhiteSpace(request.CategoriaId) ? null : request.CategoriaId;
+                producto.Marca = string.IsNullOrWhiteSpace(request.Marca) ? null : request.Marca.Trim();
+                producto.Distribuidor = string.IsNullOrWhiteSpace(request.Distribuidor) ? null : request.Distribuidor.Trim();
+                producto.PaisOrigen = string.IsNullOrWhiteSpace(request.PaisOrigen) ? null : request.PaisOrigen.Trim();
+                producto.RegistroSanitario = string.IsNullOrWhiteSpace(request.RegistroSanitario) ? null : request.RegistroSanitario.Trim();
+                producto.Composicion = string.IsNullOrWhiteSpace(request.Composicion) ? null : request.Composicion.Trim();
+                producto.PrecioCompra = request.PrecioCompra;
+                producto.FechaActualizacionPrecio = request.FechaActualizacionPrecio ?? DateTime.UtcNow;
 
                 await _supabaseClient.From<Producto>().Update(producto);
                 return Ok(new { Mensaje = "Producto actualizado con éxito." });
@@ -186,9 +212,11 @@ namespace PharmCRM.API.Controllers
         {
             try
             {
-                var nuevoProducto = new Producto { Sku = request.Sku.Trim(), CodigoBarras = string.IsNullOrWhiteSpace(request.CodigoBarras) ? null : request.CodigoBarras.Trim(), NombreComercial = request.NombreComercial.Trim(), NombreGenerico = string.IsNullOrWhiteSpace(request.NombreGenerico) ? null : request.NombreGenerico.Trim(), Concentracion = string.IsNullOrWhiteSpace(request.Concentracion) ? null : request.Concentracion.Trim(), Presentacion = string.IsNullOrWhiteSpace(request.Presentacion) ? null : request.Presentacion.Trim(), PrecioVenta = request.PrecioVenta, StockMinimo = request.StockMinimo, Controlado = request.Controlado };
-                await _supabaseClient.From<Producto>().Insert(nuevoProducto);
-                return StatusCode(201, new { Mensaje = "Producto maestro añadido" });
+                var nuevoProducto = new Producto { Sku = request.Sku.Trim(), CodigoBarras = string.IsNullOrWhiteSpace(request.CodigoBarras) ? null : request.CodigoBarras.Trim(), NombreComercial = request.NombreComercial.Trim(), NombreGenerico = string.IsNullOrWhiteSpace(request.NombreGenerico) ? null : request.NombreGenerico.Trim(), Concentracion = string.IsNullOrWhiteSpace(request.Concentracion) ? null : request.Concentracion.Trim(), Presentacion = string.IsNullOrWhiteSpace(request.Presentacion) ? null : request.Presentacion.Trim(), PrecioVenta = request.PrecioVenta, StockMinimo = request.StockMinimo, Controlado = request.Controlado, CategoriaId = string.IsNullOrWhiteSpace(request.CategoriaId) ? null : request.CategoriaId, Marca = string.IsNullOrWhiteSpace(request.Marca) ? null : request.Marca.Trim(), Distribuidor = string.IsNullOrWhiteSpace(request.Distribuidor) ? null : request.Distribuidor.Trim(), PaisOrigen = string.IsNullOrWhiteSpace(request.PaisOrigen) ? null : request.PaisOrigen.Trim(), RegistroSanitario = string.IsNullOrWhiteSpace(request.RegistroSanitario) ? null : request.RegistroSanitario.Trim(), Composicion = string.IsNullOrWhiteSpace(request.Composicion) ? null : request.Composicion.Trim(), PrecioCompra = request.PrecioCompra, FechaActualizacionPrecio = request.FechaActualizacionPrecio ?? DateTime.UtcNow };
+                var insertado = (await _supabaseClient.From<Producto>().Insert(nuevoProducto)).Models.FirstOrDefault();
+                if (insertado == null)
+                    return StatusCode(500, new { Error = "No se pudo guardar el producto." });
+                return StatusCode(201, new { Mensaje = "Producto maestro añadido", Id = insertado.Id });
             }
             catch (Exception ex)
             {
@@ -269,7 +297,7 @@ namespace PharmCRM.API.Controllers
     }
 
     public class IngresoLoteRequest { public string ProductoId { get; set; } = string.Empty; public string NumeroLote { get; set; } = string.Empty; public string FechaVencimiento { get; set; } = string.Empty; public int Cantidad { get; set; } public decimal CostoUnitario { get; set; } }
-    public class CrearProductoRequest { public string Sku { get; set; } = string.Empty; public string CodigoBarras { get; set; } = string.Empty; public string NombreComercial { get; set; } = string.Empty; public string NombreGenerico { get; set; } = string.Empty; public string Concentracion { get; set; } = string.Empty; public string Presentacion { get; set; } = string.Empty; public decimal PrecioVenta { get; set; } public int StockMinimo { get; set; } = 5; public bool Controlado { get; set; } = false; }
+    public class CrearProductoRequest { public string Sku { get; set; } = string.Empty; public string CodigoBarras { get; set; } = string.Empty; public string NombreComercial { get; set; } = string.Empty; public string NombreGenerico { get; set; } = string.Empty; public string Concentracion { get; set; } = string.Empty; public string Presentacion { get; set; } = string.Empty; public decimal PrecioVenta { get; set; } public int StockMinimo { get; set; } = 5; public bool Controlado { get; set; } = false; public string? CategoriaId { get; set; } public string? Marca { get; set; } public string? Distribuidor { get; set; } public string? PaisOrigen { get; set; } public string? RegistroSanitario { get; set; } public string? Composicion { get; set; } public decimal PrecioCompra { get; set; } public DateTime? FechaActualizacionPrecio { get; set; } }
     public class AjusteStockRequest { public string LoteId { get; set; } = string.Empty; public int CantidadVariacion { get; set; } public string Motivo { get; set; } = string.Empty; }
     public class ActualizarStockAbsolutoRequest { public string LoteId { get; set; } = string.Empty; public int NuevoStock { get; set; } public string Motivo { get; set; } = string.Empty; }
 }

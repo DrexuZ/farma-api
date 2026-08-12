@@ -109,30 +109,64 @@ namespace PharmCRM.API.Controllers
         {
             try
             {
-                // 1. Traer lotes que tengan stock mayor a 0
-                var responseLotes = await _supabaseClient.From<Lote>()
-                    .Filter("stock_actual", Postgrest.Constants.Operator.GreaterThan, 0)
-                    .Get();
+                // 1. Traer TODOS los lotes (incluye stock 0 para mostrar los productos agotados)
+                var responseLotes = await _supabaseClient.From<Lote>().Get();
                 var lotes = responseLotes.Models;
 
                 // 2. Traer los productos para saber sus nombres y precios
                 var responseProductos = await _supabaseClient.From<Producto>().Get();
-                var productos = responseProductos.Models;
+                var listaProductos = responseProductos.Models;
 
-                // 3. Unir la información para el frontend
-                var catalogo = lotes.Select(l =>
-                {
-                    var producto = productos.FirstOrDefault(p => p.Id == l.ProductoId);
-                    return new
+                // 2.1 Traer las categorías para agrupar los productos como en una app de delivery
+                var responseCategorias = await _supabaseClient.From<Categoria>().Get();
+                var categorias = responseCategorias.Models;
+
+                // 3. Unir la información para el frontend.
+                //    - Si el producto tiene al menos un lote con stock, se muestran esos lotes según su stock.
+                //    - Si el producto está totalmente agotado, se emite UN solo registro (stock 0) para
+                //      que siga siendo visible y buscable por el cajero.
+                var catalogo = lotes
+                    .GroupBy(l => l.ProductoId)
+                    .SelectMany(grupo =>
                     {
-                        Id = l.ProductoId, // Mantenemos el ID del producto por si se necesita
-                        LoteId = l.Id,     // Este es el ID clave que usaremos para vender
-                        Nombre = producto?.NombreComercial ?? "Producto Desconocido",
-                        Precio = producto?.PrecioVenta ?? 0,
-                        Stock = l.StockActual,
-                        Controlado = producto?.Controlado ?? false
-                    };
-                }).ToList();
+                        var lotesConStock = grupo.Where(l => l.StockActual > 0).ToList();
+                        return lotesConStock.Any() ? lotesConStock : grupo.Take(1).ToList();
+                    })
+                    .Select(l =>
+                    {
+                        var producto = listaProductos.FirstOrDefault(p => p.Id == l.ProductoId);
+                        var categoria = producto?.CategoriaId != null
+                            ? categorias.FirstOrDefault(c => c.Id == producto.CategoriaId)
+                            : null;
+                        return new
+                        {
+                            Id = l.ProductoId, // Mantenemos el ID del producto por si se necesita
+                            LoteId = l.Id,     // Este es el ID clave que usaremos para vender
+                            Nombre = producto?.NombreComercial ?? "Producto Desconocido",
+                            Precio = producto?.PrecioVenta ?? 0,
+                            Stock = l.StockActual,
+                            Controlado = producto?.Controlado ?? false,
+                            FotoUrl = producto?.FotoUrl,
+                            CategoriaId = producto?.CategoriaId,
+                            CategoriaNombre = categoria?.Nombre,
+                            CategoriaIcono = categoria?.Icono,
+                            Sku = producto?.Sku,
+                            CodigoBarras = producto?.CodigoBarras,
+                            NombreGenerico = producto?.NombreGenerico,
+                            Concentracion = producto?.Concentracion,
+                            Presentacion = producto?.Presentacion,
+                            PrecioVenta = producto?.PrecioVenta ?? 0,
+                            PrecioCompra = producto?.PrecioCompra ?? 0,
+                            FechaActualizacionPrecio = producto?.FechaActualizacionPrecio,
+                            StockMinimo = producto?.StockMinimo ?? 0,
+                            Marca = producto?.Marca,
+                            Distribuidor = producto?.Distribuidor,
+                            PaisOrigen = producto?.PaisOrigen,
+                            RegistroSanitario = producto?.RegistroSanitario,
+                            Composicion = producto?.Composicion
+                        };
+                    })
+                    .ToList();
 
                 return Ok(catalogo);
             }
