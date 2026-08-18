@@ -136,6 +136,12 @@ namespace PharmCRM.API.Controllers
         {
             try
             {
+                // 🔒 La sesión de caja solo puede cerrarla su propio cajero (o un rol administrativo)
+                var usuarioId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                var rol = User.FindFirst(ClaimTypes.Role)?.Value ?? "CAJERO";
+                if (string.IsNullOrWhiteSpace(usuarioId))
+                    return Unauthorized(new { Error = "Sesión inválida. Vuelva a iniciar sesión." });
+
                 var responseCaja = await _supabaseClient.From<SesionCaja>()
                     .Filter("id", Postgrest.Constants.Operator.Equals, request.SesionId)
                     .Get();
@@ -144,6 +150,12 @@ namespace PharmCRM.API.Controllers
                 if (caja == null || caja.Estado != "ABIERTA")
                 {
                     return BadRequest("La sesión de caja especificada no existe o ya está cerrada.");
+                }
+
+                // IDOR: un cajero solo puede cerrar SU caja; ADMIN/SUPER_ADMIN pueden cerrar cualquiera
+                if (rol != "SUPER_ADMIN" && rol != "ADMIN" && caja.UsuarioId != usuarioId)
+                {
+                    return StatusCode(403, new { Error = "No puede cerrar la caja de otro cajero." });
                 }
 
                 var responseVentas = await _supabaseClient.From<Venta>()
@@ -175,8 +187,8 @@ namespace PharmCRM.API.Controllers
             }
             catch (Exception ex)
             {
-                // 🔥 AQUÍ ESTÁ EL TRUCO: Devolvemos el error en texto puro para que no haya confusiones
-                return StatusCode(500, $"Error crítico de BD: {ex.Message} | Trace: {ex.StackTrace}");
+                // Error genérico: no exponer stack traces internos
+                return StatusCode(500, new { Error = "Error crítico de BD al cerrar la caja.", Detalle = ex.Message });
             }
         }
 
@@ -188,16 +200,29 @@ namespace PharmCRM.API.Controllers
         {
             try
             {
+                // 🔒 Multi-sucursal: CAJERO solo ve SU sucursal; ADMIN sus sucursales; SUPER_ADMIN todas
+                var rol = User.FindFirst(ClaimTypes.Role)?.Value ?? "CAJERO";
+                var claimSucursales = (User.FindFirst("sucursales")?.Value ?? "")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+                var usuarioId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
                 var response = await _supabaseClient.From<SesionCaja>()
                     .Filter("estado", Postgrest.Constants.Operator.Equals, "CERRADA")
                     .Order("fecha_cierre", Postgrest.Constants.Ordering.Descending)
                     .Get();
 
+                var sesiones = response.Models;
+                if (rol != "SUPER_ADMIN")
+                {
+                    sesiones = sesiones.Where(c =>
+                        c.SucursalId != null && claimSucursales.Contains(c.SucursalId)).ToList();
+                }
+
                 // 🔴 NUEVO: Vamos a buscar los nombres de los cajeros a la base de datos
                 var responseUsuarios = await _supabaseClient.From<Usuario>().Get();
                 var usuarios = responseUsuarios.Models;
 
-                var arqueos = response.Models.Select(c =>
+                var arqueos = sesiones.Select(c =>
                 {
                     // Cruzamos el ID del usuario con su nombre real
                     var cajero = usuarios.FirstOrDefault(u => u.Id == c.UsuarioId);

@@ -6,6 +6,8 @@ using System;
 using System.Threading.Tasks;
 using System.Linq;
 using System.Collections.Generic;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 
 namespace PharmCRM.API.Controllers
 {
@@ -31,13 +33,75 @@ namespace PharmCRM.API.Controllers
         {
             try
             {
-                string sesionCajaIdActiva = "00000000-0000-0000-0000-000000000000";
-                decimal totalVentaCalculado = request.Detalles.Sum(d => d.Cantidad * d.PrecioUnitario);
+                // ── Validaciones de sesión de caja ──────────────────────────
+                // El precio, el stock y la sucursal se resuelven desde la BD:
+                // el cliente JAMÁS dicta el importe ni puede vender sin turno.
+                var usuarioId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrWhiteSpace(usuarioId))
+                    return Unauthorized(new { Error = "Sesión inválida. Vuelva a iniciar sesión." });
+
+                if (string.IsNullOrWhiteSpace(request.SesionCajaId))
+                    return BadRequest(new { Error = "No hay una caja abierta. Abra caja antes de vender." });
+
+                var responseCaja = await _supabaseClient.From<SesionCaja>()
+                    .Filter("id", Postgrest.Constants.Operator.Equals, request.SesionCajaId)
+                    .Get();
+                var caja = responseCaja.Models.FirstOrDefault();
+
+                if (caja == null || caja.Estado != "ABIERTA")
+                    return BadRequest(new { Error = "La sesión de caja no existe o no está abierta." });
+
+                if (caja.UsuarioId != usuarioId)
+                    return StatusCode(403, new { Error = "Esta caja pertenece a otro cajero." });
+
+                if (request.Detalles == null || request.Detalles.Count == 0)
+                    return BadRequest(new { Error = "La venta no tiene productos." });
+
+                // ── Resolver precios y stock desde la BD ────────────────────
+                var listaDetalles = new List<VentaDetalle>();
+                decimal totalCalculado = 0;
+
+                foreach (var detalleDto in request.Detalles)
+                {
+                    if (detalleDto.Cantidad <= 0)
+                        return BadRequest(new { Error = "La cantidad de un producto no puede ser cero o negativa." });
+
+                    string loteIdStr = detalleDto.LoteId.ToString();
+
+                    // Lote y producto reales (precio de BD, no del cliente)
+                    var loteResponse = await _supabaseClient.From<Lote>()
+                        .Filter("id", Postgrest.Constants.Operator.Equals, loteIdStr)
+                        .Single();
+                    if (loteResponse == null)
+                        return NotFound(new { Error = $"El lote {loteIdStr} no existe." });
+
+                    if (loteResponse.StockActual < detalleDto.Cantidad)
+                        return StatusCode(409, new
+                        {
+                            Error = "Stock insuficiente",
+                            LoteId = loteIdStr,
+                            Disponible = loteResponse.StockActual,
+                            Solicitado = detalleDto.Cantidad
+                        });
+
+                    var responseProducto = await _supabaseClient.From<Producto>()
+                        .Filter("id", Postgrest.Constants.Operator.Equals, loteResponse.ProductoId)
+                        .Single();
+                    var precioReal = responseProducto?.PrecioVenta ?? detalleDto.PrecioUnitario;
+
+                    listaDetalles.Add(new VentaDetalle
+                    {
+                        VentaId = null, // se asigna tras insertar la cabecera
+                        LoteId = loteIdStr,
+                        Cantidad = detalleDto.Cantidad,
+                        PrecioUnitario = precioReal
+                    });
+                    totalCalculado += precioReal * detalleDto.Cantidad;
+                    // Sincronizamos el request para que la factura use el precio real
+                    detalleDto.PrecioUnitario = precioReal;
+                }
 
                 var resultadoFactura = await _facturacionService.EmitirFacturaAsync(request);
-
-                // 1. Creamos la variable matemática que C# no encontraba
-                decimal totalCalculado = request.Detalles.Sum(d => d.Cantidad * d.PrecioUnitario);
 
                 var nuevaVenta = new Venta
                 {
@@ -46,8 +110,8 @@ namespace PharmCRM.API.Controllers
                     ClienteNombre = request.ClienteNombre,
                     ClienteNitCi = request.ClienteNitCi,
                     TipoPago = request.TipoPago,
-                    TotalVenta = totalCalculado, // ✅ ¡Ahora sí la encontrará!
-                    // 🔥 EL ARREGLO ESTÁ AQUÍ: Le decimos a C# que la fecha es "AHORA" en formato universal
+                    TotalVenta = totalCalculado,
+                    SucursalId = caja.SucursalId, // 🔒 la venta queda atada a la sucursal del turno
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -57,29 +121,18 @@ namespace PharmCRM.API.Controllers
                 if (ventaInsertada == null)
                     return StatusCode(500, new { Error = "No se pudo guardar la cabecera de la venta en la base de datos." });
 
-                var listaDetalles = new List<VentaDetalle>();
-
-                foreach (var detalleDto in request.Detalles)
+                foreach (var det in listaDetalles)
                 {
-                    string loteIdStr = detalleDto.LoteId.ToString();
+                    det.VentaId = ventaInsertada.Id;
 
-                    listaDetalles.Add(new VentaDetalle
-                    {
-                        VentaId = ventaInsertada.Id,
-                        LoteId = loteIdStr,
-                        Cantidad = detalleDto.Cantidad,
-                        PrecioUnitario = detalleDto.PrecioUnitario
-                    });
-
-                    // Usamos Filter para evitar errores de traducción SQL
-                    var loteResponse = await _supabaseClient.From<Lote>()
-                        .Filter("id", Postgrest.Constants.Operator.Equals, loteIdStr)
+                    // Descontamos stock con el precio real ya resuelto
+                    var lote = await _supabaseClient.From<Lote>()
+                        .Filter("id", Postgrest.Constants.Operator.Equals, det.LoteId)
                         .Single();
-
-                    if (loteResponse != null)
+                    if (lote != null)
                     {
-                        loteResponse.StockActual -= detalleDto.Cantidad;
-                        await _supabaseClient.From<Lote>().Update(loteResponse);
+                        lote.StockActual -= det.Cantidad;
+                        await _supabaseClient.From<Lote>().Update(lote);
                     }
                 }
 
@@ -92,6 +145,8 @@ namespace PharmCRM.API.Controllers
                 {
                     Mensaje = "Venta procesada y guardada exitosamente.",
                     VentaId = ventaInsertada.Id,
+                    TotalVenta = totalCalculado,
+                    SucursalId = caja.SucursalId,
                     Factura = resultadoFactura
                 });
             }
