@@ -34,5 +34,8 @@ namespace PharmCRM.Core.Entities
 
         [Column("fecha_cierre")]
         public DateTime? FechaCierre { get; set; }
+
+        [Column("sucursal_id")]
+        public string? SucursalId { get; set; }
     }
 }

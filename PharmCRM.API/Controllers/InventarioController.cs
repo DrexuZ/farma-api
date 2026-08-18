@@ -86,6 +86,9 @@ namespace PharmCRM.API.Controllers
                 var list = response.Models.Select(p =>
                 {
                     var categoria = p.CategoriaId != null ? categorias.FirstOrDefault(c => c.Id == p.CategoriaId) : null;
+                    var markup = p.PrecioCompra > 0
+                        ? Math.Round(((p.PrecioVenta - p.PrecioCompra) / p.PrecioCompra) * 100, 2)
+                        : 0m;
                     return new
                     {
                         Id = p.Id,
@@ -97,6 +100,7 @@ namespace PharmCRM.API.Controllers
                         Presentacion = p.Presentacion,
                         PrecioVenta = p.PrecioVenta,
                         PrecioCompra = p.PrecioCompra,
+                        MarkupPorcentaje = markup,
                         FechaActualizacionPrecio = p.FechaActualizacionPrecio,
                         StockMinimo = p.StockMinimo,
                         Controlado = p.Controlado,

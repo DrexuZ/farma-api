@@ -23,5 +23,15 @@ namespace PharmCRM.Core.Entities
 
         [Column("activo")]
         public bool Activo { get; set; }
+
+        [Column("sucursal_id")]
+        public string? SucursalId { get; set; }
+
+        /// <summary>
+        /// Hash SHA-256 (hex, minúsculas) de la contraseña de acceso.
+        /// Login híbrido: usuario+contraseña para iniciar turno, PIN para abrir caja.
+        /// </summary>
+        [Column("password_hash")]
+        public string? PasswordHash { get; set; }
     }
 }

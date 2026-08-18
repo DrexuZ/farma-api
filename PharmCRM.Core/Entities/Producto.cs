@@ -64,6 +64,9 @@ namespace PharmCRM.Core.Entities
         [Column("fecha_actualizacion_precio")]
         public DateTime? FechaActualizacionPrecio { get; set; }
 
+        [Column("sucursal_id")]
+        public string? SucursalId { get; set; }
+
         // 🔥 SOLUCIÓN: Ocultamos el JSONB a C# para evitar que el deserializador colapse
         // [Column("metadata_adicional")]
         // public string? MetadataAdicional { get; set; }

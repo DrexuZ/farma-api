@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PharmCRM.Core.Entities;
 using PharmCRM.Core.DTOs;
 using System;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Linq;
 
@@ -9,6 +11,7 @@ namespace PharmCRM.API.Controllers
 {
     [ApiController]
     [Route("api/v1/[controller]")]
+    [Authorize]
     public class CajaController : ControllerBase
     {
         private readonly Supabase.Client _supabaseClient;
@@ -20,22 +23,58 @@ namespace PharmCRM.API.Controllers
 
         // ====================================================================
         // ENDPOINT 1: ABRIR CAJA (POST /api/v1/Caja/abrir)
+        // Login híbrido: el usuario ya se autenticó con usuario+contraseña;
+        // aquí valida su PIN y se ata la caja a la sucursal del turno.
         // ====================================================================
         [HttpPost("abrir")]
         public async Task<IActionResult> AbrirCaja([FromBody] AbrirCajaRequest request)
         {
             try
             {
-                var pinBuscado = request.PinAcceso?.Trim() ?? string.Empty;
+                // El usuario ya viene autenticado por JWT (emitido en Auth/login).
+                // Aquí solo se valida su PIN como segundo factor y se ata la caja a la sucursal.
+                var usuarioId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrWhiteSpace(usuarioId))
+                    return Unauthorized(new { Error = "Sesión inválida. Vuelva a iniciar sesión." });
+
                 var responseUsuario = await _supabaseClient.From<Usuario>()
-                    .Filter("pin_acceso", Postgrest.Constants.Operator.Equals, pinBuscado)
+                    .Filter("id", Postgrest.Constants.Operator.Equals, usuarioId)
                     .Get();
 
                 var usuario = responseUsuario.Models.FirstOrDefault(u => u.Activo);
 
                 if (usuario == null)
+                    return Unauthorized(new { Error = "Usuario no encontrado o inactivo." });
+
+                var pinBuscado = request.PinAcceso?.Trim() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(usuario.PinAcceso) ||
+                    !string.Equals(usuario.PinAcceso.Trim(), pinBuscado, StringComparison.Ordinal))
+                    return StatusCode(403, new { Error = "PIN incorrecto." });
+
+                // ── Validación de sucursal (multi-sucursal) ──────────────────
+                // Si se indica sucursalId, el usuario debe tenerla asignada
+                // (perfil directo o tabla usuario_sucursales).
+                string? sucursalId = null;
+                if (!string.IsNullOrWhiteSpace(request.SucursalId))
                 {
-                    return Unauthorized(new { Error = "PIN incorrecto o usuario inactivo." });
+                    var permitida = usuario.SucursalId == request.SucursalId;
+                    if (!permitida)
+                    {
+                        var asignaciones = await _supabaseClient.From<UsuarioSucursal>()
+                            .Filter("usuario_id", Postgrest.Constants.Operator.Equals, usuario.Id)
+                            .Get();
+                        permitida = asignaciones.Models.Any(a => a.SucursalId == request.SucursalId);
+                    }
+
+                    if (!permitida)
+                        return StatusCode(403, new { Error = "Su usuario no tiene acceso a esa sucursal." });
+
+                    sucursalId = request.SucursalId;
+                }
+                else if (!string.IsNullOrWhiteSpace(usuario.SucursalId))
+                {
+                    // Cajeros: sucursal fija del perfil
+                    sucursalId = usuario.SucursalId;
                 }
 
                 var responseCajaAbierta = await _supabaseClient.From<SesionCaja>()
@@ -52,7 +91,8 @@ namespace PharmCRM.API.Controllers
                         Mensaje = "Sesión recuperada.",
                         SesionId = cajaExistente.Id,
                         Cajero = usuario.NombreCompleto,
-                        Rol = usuario.Rol // 🔥 ENVIAMOS EL ROL EN SESIÓN RECUPERADA
+                        Rol = usuario.Rol, // 🔥 ENVIAMOS EL ROL EN SESIÓN RECUPERADA
+                        SucursalId = cajaExistente.SucursalId
                     });
                 }
 
@@ -61,6 +101,7 @@ namespace PharmCRM.API.Controllers
                     UsuarioId = usuario.Id,
                     MontoApertura = request.MontoApertura,
                     Estado = "ABIERTA",
+                    SucursalId = sucursalId,
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -72,8 +113,15 @@ namespace PharmCRM.API.Controllers
                     return StatusCode(500, new { Error = "No se pudo registrar la apertura de caja." });
                 }
 
-                // 🔥 ENVIAMOS EL ROL EN NUEVA SESIÓN
-                return StatusCode(201, new { Mensaje = "Caja abierta.", SesionId = sesionCreada.Id, Cajero = usuario.NombreCompleto, Rol = usuario.Rol });
+                // 🔥 ENVIAMOS EL ROL Y LA SUCURSAL EN NUEVA SESIÓN
+                return StatusCode(201, new
+                {
+                    Mensaje = "Caja abierta.",
+                    SesionId = sesionCreada.Id,
+                    Cajero = usuario.NombreCompleto,
+                    Rol = usuario.Rol,
+                    SucursalId = sucursalId
+                });
             }
             catch (Exception ex)
             {
@@ -188,6 +236,7 @@ namespace PharmCRM.API.Controllers
     {
         public string PinAcceso { get; set; } = string.Empty;
         public decimal MontoApertura { get; set; }
+        public string? SucursalId { get; set; }
     }
 
     public class CerrarCajaRequest

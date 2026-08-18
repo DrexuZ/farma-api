@@ -9,3 +9,7 @@ services:
         sync: false
       - key: Supabase__AnonKey
         sync: false
+      - key: Jwt__Key
+        sync: false
+      - key: DiccionarioAdministrativo__ClaveAdmin
+        sync: false

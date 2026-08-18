@@ -40,5 +40,8 @@ namespace PharmCRM.Core.Entities
         // 🔥 AQUÍ ESTÁ LA SOLUCIÓN: Mapeamos la fecha de creación de la BD
         [Column("created_at")]
         public DateTime CreatedAt { get; set; }
+
+        [Column("sucursal_id")]
+        public string? SucursalId { get; set; }
     }
 }

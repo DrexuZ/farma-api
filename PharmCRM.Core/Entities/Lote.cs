@@ -24,5 +24,8 @@ namespace PharmCRM.Core.Entities
 
         [Column("costo_unitario")]
         public decimal CostoUnitario { get; set; }
+
+        [Column("sucursal_id")]
+        public string? SucursalId { get; set; }
     }
 }
