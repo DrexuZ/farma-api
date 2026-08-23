@@ -100,6 +100,12 @@ app.UseCors("PermitirFarmaNova");  // 🔥 DEBE IR ANTES de UseAuthentication/Us
 app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Health check público para keep-alive (db_awake) y monitoreo externo.
+// Los minimal APIs no heredan el AuthorizeFilter registrado para controladores,
+// por lo que este endpoint es anónimo por diseño (solo reporta estado, sin datos).
+app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "PharmCRM.API", time = DateTime.UtcNow }));
+
 app.MapControllers();
 
 app.Run();
